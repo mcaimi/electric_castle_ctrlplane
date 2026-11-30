@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Local configuration (may reference secrets)
+config.toml
+*.key
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,23 @@
+# Copy to config.toml (or point $EC_CTRLPLANE_CONFIG at it) and adjust.
+
+[server]
+host = "127.0.0.1"
+port = 8900
+# Built web UI from electric_castle_ui (`npm run build` in its web/ directory).
+# Relative paths resolve against the working directory. Leave unset to serve only the API.
+ui_dir = "../electric_castle_ui/web/dist"
+
+# One [[backends]] table per electric_castle manager.
+# The API key is read from api_key_env, then api_key_file, then api_key (inline, discouraged).
+[[backends]]
+id = "local"                     # lowercase slug, used in URLs
+name = "Local GPU host"
+url = "http://localhost:8800"
+api_key_env = "EC_LOCAL_KEY"
+timeout_s = 10
+
+# [[backends]]
+# id = "lab"
+# name = "Lab cluster"
+# url = "http://gpu-lab.example:8800"
+# api_key_file = "~/.config/ec-ctrlplane/lab.key"
