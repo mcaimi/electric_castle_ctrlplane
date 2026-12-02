@@ -81,6 +81,14 @@ class GatewaySettings(UpstreamSettings):
 
     kind: ClassVar[str] = "gateway"
 
+    # Address inference clients use to reach the gateway (its root, without `/v1`). Shown in the
+    # UI; `url` is how the control plane reaches the admin API and is never exposed.
+    public_url: HttpUrl | None = None
+
+    @property
+    def public_base_url(self) -> str | None:
+        return str(self.public_url).rstrip("/") if self.public_url else None
+
 
 class Settings(BaseModel):
     server: ServerSettings = Field(default_factory=ServerSettings)

@@ -40,7 +40,13 @@ def make_settings(**overrides: object) -> Settings:
             {"id": "down", "name": "Down", "url": "http://down:8800", "api_key": "ec_d_secret"},
         ],
         "gateways": [
-            {"id": "gw", "name": "Gateway", "url": "http://gw:8000", "api_key": "gw_admin"},
+            {
+                "id": "gw",
+                "name": "Gateway",
+                "url": "http://gw:8000",
+                "public_url": "https://gw.example.com/",
+                "api_key": "gw_admin",
+            },
             {"id": "gw-down", "name": "Down", "url": "http://gw-down:8000", "api_key": "x"},
         ],
     }

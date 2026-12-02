@@ -59,6 +59,7 @@ async def test_gateway_list_reports_status(client: httpx.AsyncClient, fake: Fake
     assert by_id["gw"] == {
         "id": "gw",
         "name": "Gateway",
+        "public_url": "https://gw.example.com",
         "reachable": True,
         "authorized": True,
         "version": "0.1.0",
@@ -66,6 +67,7 @@ async def test_gateway_list_reports_status(client: httpx.AsyncClient, fake: Fake
     }
     assert by_id["gw-down"]["reachable"] is False
     assert by_id["gw-down"]["error"] == "connection failed"
+    assert by_id["gw-down"]["public_url"] is None
     probe = next(r for r in fake.requests if r.url.path == "/admin/keys")
     assert probe.headers["authorization"] == "Bearer gw_admin"
 
@@ -200,6 +202,21 @@ async def test_gateway_without_key(fake: FakeBackends, static_dir: Path) -> None
         assert resp.status_code == 503
         assert resp.json()["error"]["code"] == "gateway_misconfigured"
     assert not any(r.url.path == "/admin/keys" for r in fake.requests)
+
+
+async def test_public_url_reported_when_unreachable(
+    client: httpx.AsyncClient, fake: FakeBackends
+) -> None:
+    status = (await client.get("/ui-api/gateways/gw")).json()
+    assert status["reachable"] is False
+    assert status["public_url"] == "https://gw.example.com"
+
+
+def test_public_url_optional_and_validated() -> None:
+    gw = {"id": "gw", "name": "G", "url": "http://gw:8000", "api_key": "k"}
+    assert Settings.model_validate({"gateways": [gw]}).gateways[0].public_base_url is None
+    with pytest.raises(ValueError, match="public_url"):
+        Settings.model_validate({"gateways": [{**gw, "public_url": "not a url"}]})
 
 
 def test_duplicate_gateway_id() -> None:

@@ -15,10 +15,12 @@ from ec_ctrlplane.config import ConfigError, GatewaySettings
 
 
 class GatewayStatus(BaseModel):
-    """Public view of a gateway. Never includes the URL or the admin key."""
+    """Public view of a gateway. Never includes the admin URL or the admin key."""
 
     id: str
     name: str
+    # Configured address for inference clients; null when not set.
+    public_url: str | None = None
     reachable: bool
     authorized: bool = False
     version: str | None = None
@@ -52,7 +54,11 @@ class Gateway:
             return self._status
 
     async def _probe(self) -> GatewayStatus:
-        base: dict[str, Any] = {"id": self.id, "name": self.settings.name}
+        base: dict[str, Any] = {
+            "id": self.id,
+            "name": self.settings.name,
+            "public_url": self.settings.public_base_url,
+        }
         try:
             health = await self.client.get("/healthz")
         except httpx.HTTPError as exc:
