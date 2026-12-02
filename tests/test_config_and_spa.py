@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import httpx
@@ -13,11 +14,14 @@ from tests.conftest import make_settings
 
 def test_load_example_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EC_LOCAL_KEY", "ec_x_y")
+    monkeypatch.setenv("EC_LOCAL_GW_ADMIN_KEY", "gw_admin")
     settings = load_settings(Path(__file__).parent.parent / "config.example.toml")
     assert settings.server.port == 8900
     assert settings.server.ui_dir == Path("../electric_castle_ui/web/dist")
     assert [b.id for b in settings.backends] == ["local"]
     assert settings.backends[0].resolve_api_key() == "ec_x_y"
+    assert [g.id for g in settings.gateways] == ["local-gw"]
+    assert settings.gateways[0].resolve_api_key() == "gw_admin"
 
 
 def test_key_resolution_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,3 +113,42 @@ async def test_ui_not_built(tmp_path: Path) -> None:
     resp = await _get(make_settings(), "/", static_dir=tmp_path)
     assert resp.status_code == 503
     assert resp.json()["error"]["code"] == "ui_not_built"
+
+
+async def test_own_openapi_spec(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/ui-api/openapi.json")
+    assert resp.status_code == 200
+    spec = resp.json()
+    assert spec["info"]["title"] == "electric_castle console"
+    assert "/ui-api/backends" in spec["paths"]
+    assert "/ui-api/gateways/{gateway_id}/openapi.json" in spec["paths"]
+    assert set(spec["paths"]["/ui-api/gateways/{gateway_id}/admin/{path}"]) == {
+        "get",
+        "post",
+        "patch",
+        "put",
+        "delete",
+    }
+    assert {"BackendStatus", "GatewayStatus"} <= set(spec["components"]["schemas"])
+    assert "/healthz" not in spec["paths"]
+    assert "/{path}" not in spec["paths"]
+
+
+def test_openapi_operation_ids_unique() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spec = create_app(make_settings()).openapi()
+    ids = [op["operationId"] for item in spec["paths"].values() for op in item.values()]
+    assert len(ids) == len(set(ids))
+
+
+async def test_swagger_page(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/ui-api/docs")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/html")
+    assert "swagger-ui" in resp.text
+    assert "/ui-api/openapi.json" in resp.text
+    # The SPA keeps the root paths FastAPI would otherwise claim.
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        resp = await client.get(path)
+        assert "<div id=root>" in resp.text

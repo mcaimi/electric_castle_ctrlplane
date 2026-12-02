@@ -80,7 +80,7 @@ class Backend:
         try:
             ready_resp = await self.client.get("/readyz")
         except httpx.HTTPError as exc:
-            return BackendStatus(**base, reachable=False, ready=False, error=_describe(exc))
+            return BackendStatus(**base, reachable=False, ready=False, error=describe_error(exc))
         ready = ready_resp.status_code == 200
         version = await self._version()
         if self.key_error:
@@ -107,7 +107,7 @@ class Backend:
         try:
             resp = await self.client.get("/api/v1/api-keys", headers=self.auth_headers())
         except httpx.HTTPError as exc:
-            return [], _describe(exc)
+            return [], describe_error(exc)
         if resp.status_code == 200:
             return list(SCOPE_ORDER), None
         if resp.status_code == 401:
@@ -128,7 +128,7 @@ def _error_details(resp: httpx.Response) -> dict[str, Any]:
     return details if isinstance(details, dict) else {}
 
 
-def _describe(exc: httpx.HTTPError) -> str:
+def describe_error(exc: httpx.HTTPError) -> str:
     if isinstance(exc, httpx.TimeoutException):
         return "timed out"
     if isinstance(exc, httpx.ConnectError):

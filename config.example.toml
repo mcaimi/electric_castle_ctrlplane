@@ -21,3 +21,15 @@ timeout_s = 10
 # name = "Lab cluster"
 # url = "http://gpu-lab.example:8800"
 # api_key_file = "~/.config/ec-ctrlplane/lab.key"
+
+# One [[gateways]] table per electric_castle AI gateway, managed through its admin API.
+# api_key is the gateway's static admin key (ECG_ADMIN_API_KEY), resolved like backend keys.
+[[gateways]]
+id = "local-gw"
+name = "Local AI gateway"
+url = "http://localhost:8000"
+# Optional: address inference clients use (gateway root, without /v1). Shown in the web UI;
+# `url` above is only used by the control plane for the admin API and is never exposed.
+# public_url = "https://gateway.example.com"
+api_key_env = "EC_LOCAL_GW_ADMIN_KEY"
+timeout_s = 10

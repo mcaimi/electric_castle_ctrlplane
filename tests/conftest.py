@@ -38,7 +38,17 @@ def make_settings(**overrides: object) -> Settings:
             {"id": "alpha", "name": "Alpha", "url": "http://alpha:8800", "api_key": "ec_a_secret"},
             {"id": "beta", "name": "Beta", "url": "http://beta:8800", "api_key": "ec_b_secret"},
             {"id": "down", "name": "Down", "url": "http://down:8800", "api_key": "ec_d_secret"},
-        ]
+        ],
+        "gateways": [
+            {
+                "id": "gw",
+                "name": "Gateway",
+                "url": "http://gw:8000",
+                "public_url": "https://gw.example.com/",
+                "api_key": "gw_admin",
+            },
+            {"id": "gw-down", "name": "Down", "url": "http://gw-down:8000", "api_key": "x"},
+        ],
     }
     data.update(overrides)
     return Settings.model_validate(data)
