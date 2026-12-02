@@ -53,17 +53,17 @@ def check_config(
         Path | None, typer.Option("--config", "-c", help="Path to config.toml")
     ] = None,
 ) -> None:
-    """Validate the config file and the API key of every backend."""
+    """Validate the config file and the API key of every backend and gateway."""
     try:
         settings = load_settings(config)
     except ConfigError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     failed = False
-    for backend in settings.backends:
+    for upstream in [*settings.backends, *settings.gateways]:
         try:
-            backend.resolve_api_key()
-            typer.echo(f"ok    {backend.id}  {backend.base_url}")
+            upstream.resolve_api_key()
+            typer.echo(f"ok    {upstream.kind} {upstream.id}  {upstream.base_url}")
         except ConfigError as exc:
             failed = True
             typer.echo(f"error {exc}", err=True)

@@ -1,4 +1,4 @@
-"""ASGI application: the backend proxy plus the built web UI, when configured."""
+"""ASGI application: the backend and gateway proxy plus the built web UI, when configured."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from ec_ctrlplane import __version__
 from ec_ctrlplane.backends import BackendRegistry
 from ec_ctrlplane.config import Settings
+from ec_ctrlplane.gateways import GatewayRegistry
 from ec_ctrlplane.proxy import build_router, error_response
 
 
@@ -26,18 +27,23 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.registry = BackendRegistry.from_settings(settings.backends, transport)
+        app.state.gateways = GatewayRegistry.from_settings(settings.gateways, transport)
         try:
             yield
         finally:
             await app.state.registry.aclose()
+            await app.state.gateways.aclose()
 
     app = FastAPI(
         title="electric_castle console",
         version=__version__,
         lifespan=lifespan,
-        docs_url=None,
+        # Under /ui-api so they are served before the SPA fallback and proxied by the UI dev server.
+        openapi_url="/ui-api/openapi.json",
+        docs_url="/ui-api/docs",
         redoc_url=None,
-        openapi_url=None,
+        # No OAuth flows; the default would register /docs/oauth2-redirect over the SPA.
+        swagger_ui_oauth2_redirect_url=None,
     )
     app.include_router(build_router())
 

@@ -1,10 +1,11 @@
-"""Control plane settings: listen address, web UI location and the managed backends."""
+"""Control plane settings: listen address, web UI location, managed backends and gateways."""
 
 from __future__ import annotations
 
 import os
 import tomllib
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator, model_validator
 
@@ -23,7 +24,11 @@ class ServerSettings(BaseModel):
     ui_dir: Path | None = None
 
 
-class BackendSettings(BaseModel):
+class UpstreamSettings(BaseModel):
+    """Common fields of an upstream reached with a server-side API key."""
+
+    kind: ClassVar[str] = "upstream"
+
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     name: str
     url: HttpUrl
@@ -53,27 +58,47 @@ class BackendSettings(BaseModel):
             try:
                 value = self.api_key_file.expanduser().read_text().strip()
             except OSError as exc:
-                raise ConfigError(f"backend {self.id!r}: cannot read api_key_file: {exc}") from exc
+                raise ConfigError(
+                    f"{self.kind} {self.id!r}: cannot read api_key_file: {exc}"
+                ) from exc
             if value:
                 return value
         if self.api_key is not None and self.api_key.get_secret_value().strip():
             return self.api_key.get_secret_value().strip()
         raise ConfigError(
-            f"backend {self.id!r}: no API key (set api_key_env, api_key_file or api_key)"
+            f"{self.kind} {self.id!r}: no API key (set api_key_env, api_key_file or api_key)"
         )
+
+
+class BackendSettings(UpstreamSettings):
+    """An electric_castle manager."""
+
+    kind: ClassVar[str] = "backend"
+
+
+class GatewaySettings(UpstreamSettings):
+    """An electric_castle AI gateway, managed through its admin API with the admin key."""
+
+    kind: ClassVar[str] = "gateway"
 
 
 class Settings(BaseModel):
     server: ServerSettings = Field(default_factory=ServerSettings)
     backends: list[BackendSettings] = Field(default_factory=list)
+    gateways: list[GatewaySettings] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Settings:
-        seen: set[str] = set()
-        for backend in self.backends:
-            if backend.id in seen:
-                raise ValueError(f"duplicate backend id {backend.id!r}")
-            seen.add(backend.id)
+        upstreams: list[list[BackendSettings] | list[GatewaySettings]] = [
+            self.backends,
+            self.gateways,
+        ]
+        for items in upstreams:
+            seen: set[str] = set()
+            for item in items:
+                if item.id in seen:
+                    raise ValueError(f"duplicate {item.kind} id {item.id!r}")
+                seen.add(item.id)
         return self
 
 
