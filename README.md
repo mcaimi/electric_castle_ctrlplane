@@ -69,10 +69,13 @@ holds one key per backend and adds it to every forwarded request.
 |---|---|
 | `src/ec_ctrlplane/cli.py` | `ec-ctrlplane serve` and `check-config` (typer) |
 | `src/ec_ctrlplane/config.py` | `config.toml` model: `[server]`, `[[backends]]`, `[[gateways]]`, key resolution |
-| `src/ec_ctrlplane/backends.py` | Backend registry, HTTP clients, status and scope probe |
-| `src/ec_ctrlplane/gateways.py` | Gateway registry, HTTP clients, status and admin key probe |
+| `src/ec_ctrlplane/upstream.py` | Shared status cache, auth headers, OpenAPI version probe, client factory |
+| `src/ec_ctrlplane/backends.py` | Backend registry, status and scope probe |
+| `src/ec_ctrlplane/gateways.py` | Gateway registry, status and admin key probe |
+| `src/ec_ctrlplane/errors.py` | electric_castle error envelope helper |
 | `src/ec_ctrlplane/proxy.py` | `/ui-api` routes and the reverse proxy |
-| `src/ec_ctrlplane/app.py` | App factory: routers, `/healthz`, static UI with `index.html` fallback |
+| `src/ec_ctrlplane/spa.py` | Static UI from `ui_dir` with `index.html` fallback |
+| `src/ec_ctrlplane/app.py` | App factory: lifespan, routers, `/healthz`, mount SPA |
 | `src/ec_ctrlplane/asgi.py` | uvicorn factory, reads `$EC_CTRLPLANE_CONFIG` |
 
 ## Endpoints
@@ -83,7 +86,7 @@ holds one key per backend and adds it to every forwarded request.
 | `GET /ui-api/backends/{id}` | One backend's status (`?refresh=1` bypasses the 10s cache) |
 | `ANY /ui-api/backends/{id}/api/v1/{path}` | Reverse proxy with the backend's key injected |
 | `GET /ui-api/backends/{id}/readyz` | Proxied readiness |
-| `GET /ui-api/gateways` | Status of every gateway: reachable, authorized, version. Never URLs or keys |
+| `GET /ui-api/gateways` | Status of every gateway: reachable, authorized, version, optional `public_url`. Never admin URLs or keys |
 | `GET /ui-api/gateways/{id}` | One gateway's status (`?refresh=1` bypasses the 10s cache) |
 | `ANY /ui-api/gateways/{id}/admin/{path}` | Proxy to the gateway admin API with its admin key injected |
 | `GET /ui-api/gateways/{id}/openapi.json` | The gateway's OpenAPI document, passed through (works without a key) |
@@ -187,74 +190,6 @@ podman run -d --name ec-ui --network ec -p 8080:8080 \
 
 Backends must be reachable from inside the container: use their routable address in
 `url`, not `localhost`.
-
-### Kubernetes / OpenShift
-
-Keep `config.toml` in a ConfigMap and the keys in a Secret. The control plane needs only a
-cluster-internal Service; expose the UI (or the control plane itself, if it serves the UI)
-through an Ingress or Route, ideally behind your SSO proxy.
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: ec-ctrlplane
-data:
-  config.toml: |
-    [[backends]]
-    id = "gpu-a"
-    name = "GPU node A"
-    url = "http://gpu-a.example:8800"
-    api_key_env = "EC_GPU_A_KEY"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: ec-ctrlplane-keys
-stringData:
-  EC_GPU_A_KEY: ec_xxxxxxxx_...
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: ec-ctrlplane
-spec:
-  replicas: 1
-  selector:
-    matchLabels: { app: ec-ctrlplane }
-  template:
-    metadata:
-      labels: { app: ec-ctrlplane }
-    spec:
-      containers:
-        - name: ec-ctrlplane
-          image: registry.example.com/ec-ctrlplane:latest
-          ports: [{ containerPort: 8900 }]
-          envFrom: [{ secretRef: { name: ec-ctrlplane-keys } }]
-          volumeMounts: [{ name: config, mountPath: /config, readOnly: true }]
-          readinessProbe: { httpGet: { path: /healthz, port: 8900 } }
-          livenessProbe:  { httpGet: { path: /healthz, port: 8900 } }
-          securityContext:
-            allowPrivilegeEscalation: false
-            runAsNonRoot: true
-            readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL] }
-      volumes:
-        - name: config
-          configMap: { name: ec-ctrlplane }
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: ec-ctrlplane
-spec:
-  selector: { app: ec-ctrlplane }
-  ports: [{ port: 8900, targetPort: 8900 }]
-```
-
-Point the UI Deployment at it with `EC_CTRLPLANE_URL=http://ec-ctrlplane:8900` (see the
-electric_castle_ui README). The config is read at startup, so restart the pods after
-changing the ConfigMap or Secret.
 
 ## Develop
 
