@@ -1,6 +1,6 @@
 [project]
 name = "ec-ctrlplane"
-version = "0.1.0"
+version = "1.0.0"
 description = "Control plane for electric_castle vLLM managers: backend proxy and web UI host"
 authors = [
     { name = "Marco Caimi", email = "mcaimi@redhat.com" }
