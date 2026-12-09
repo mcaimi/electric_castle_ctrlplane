@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import re
-import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel
 
-from ec_ctrlplane.config import BackendSettings, ConfigError
+from ec_ctrlplane.config import BackendSettings
+from ec_ctrlplane.upstream import (
+    bearer_auth_headers,
+    build_entries,
+    cached_status,
+    describe_error,
+    openapi_version,
+)
 
 Scope = Literal["read", "write", "admin"]
 SCOPE_ORDER: tuple[Scope, ...] = ("read", "write", "admin")
-STATUS_TTL_S = 10.0
 # Tokens look like ec_<8 hex prefix>_<secret>; the prefix is public (listed by /api-keys).
 _TOKEN_PREFIX_RE = re.compile(r"^ec_([0-9a-f]{8})_")
 
@@ -60,16 +65,18 @@ class Backend:
         return match.group(1) if match else None
 
     def auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        return bearer_auth_headers(self.api_key)
 
     async def status(self, *, refresh: bool = False) -> BackendStatus:
-        async with self._lock:
-            fresh = time.monotonic() - self._status_at < STATUS_TTL_S
-            if self._status is not None and fresh and not refresh:
-                return self._status
-            self._status = await self._probe()
-            self._status_at = time.monotonic()
-            return self._status
+        status, self._status_at = await cached_status(
+            lock=self._lock,
+            status=self._status,
+            status_at=self._status_at,
+            probe=self._probe,
+            refresh=refresh,
+        )
+        self._status = status
+        return status
 
     async def _probe(self) -> BackendStatus:
         base: dict[str, Any] = {
@@ -82,7 +89,7 @@ class Backend:
         except httpx.HTTPError as exc:
             return BackendStatus(**base, reachable=False, ready=False, error=describe_error(exc))
         ready = ready_resp.status_code == 200
-        version = await self._version()
+        version = await openapi_version(self.client, "/api/v1/openapi.json", self.auth_headers())
         if self.key_error:
             return BackendStatus(
                 **base, reachable=True, ready=ready, version=version, error=self.key_error
@@ -91,16 +98,6 @@ class Backend:
         return BackendStatus(
             **base, reachable=True, ready=ready, version=version, scopes=scopes, error=error
         )
-
-    async def _version(self) -> str | None:
-        try:
-            resp = await self.client.get("/api/v1/openapi.json", headers=self.auth_headers())
-            if resp.status_code == 200:
-                version = resp.json().get("info", {}).get("version")
-                return version if isinstance(version, str) else None
-        except (httpx.HTTPError, ValueError):
-            pass
-        return None
 
     async def _scopes(self) -> tuple[list[Scope], str | None]:
         """There is no whoami endpoint: an admin-only call tells us the granted scopes."""
@@ -128,14 +125,6 @@ def _error_details(resp: httpx.Response) -> dict[str, Any]:
     return details if isinstance(details, dict) else {}
 
 
-def describe_error(exc: httpx.HTTPError) -> str:
-    if isinstance(exc, httpx.TimeoutException):
-        return "timed out"
-    if isinstance(exc, httpx.ConnectError):
-        return "connection failed"
-    return type(exc).__name__
-
-
 class BackendRegistry:
     def __init__(self, backends: list[Backend]) -> None:
         self._backends = {b.id: b for b in backends}
@@ -146,21 +135,7 @@ class BackendRegistry:
         settings: list[BackendSettings],
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> BackendRegistry:
-        backends = []
-        for item in settings:
-            try:
-                key: str | None = item.resolve_api_key()
-                key_error = None
-            except ConfigError as exc:
-                key, key_error = None, str(exc)
-            client = httpx.AsyncClient(
-                base_url=item.base_url,
-                timeout=item.timeout_s,
-                transport=transport,
-                follow_redirects=False,
-            )
-            backends.append(Backend(settings=item, client=client, api_key=key, key_error=key_error))
-        return cls(backends)
+        return cls(build_entries(settings, Backend, transport))
 
     def get(self, backend_id: str) -> Backend | None:
         return self._backends.get(backend_id)

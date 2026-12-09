@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
-from ec_ctrlplane.backends import STATUS_TTL_S, describe_error
-from ec_ctrlplane.config import ConfigError, GatewaySettings
+from ec_ctrlplane.config import GatewaySettings
+from ec_ctrlplane.upstream import (
+    bearer_auth_headers,
+    build_entries,
+    cached_status,
+    describe_error,
+    openapi_version,
+)
 
 
 class GatewayStatus(BaseModel):
@@ -42,16 +47,18 @@ class Gateway:
         return self.settings.id
 
     def auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        return bearer_auth_headers(self.api_key)
 
     async def status(self, *, refresh: bool = False) -> GatewayStatus:
-        async with self._lock:
-            fresh = time.monotonic() - self._status_at < STATUS_TTL_S
-            if self._status is not None and fresh and not refresh:
-                return self._status
-            self._status = await self._probe()
-            self._status_at = time.monotonic()
-            return self._status
+        status, self._status_at = await cached_status(
+            lock=self._lock,
+            status=self._status,
+            status_at=self._status_at,
+            probe=self._probe,
+            refresh=refresh,
+        )
+        self._status = status
+        return status
 
     async def _probe(self) -> GatewayStatus:
         base: dict[str, Any] = {
@@ -67,23 +74,13 @@ class Gateway:
             return GatewayStatus(
                 **base, reachable=False, error=f"health check failed: HTTP {health.status_code}"
             )
-        version = await self._version()
+        version = await openapi_version(self.client, "/openapi.json")
         if self.key_error:
             return GatewayStatus(**base, reachable=True, version=version, error=self.key_error)
         authorized, error = await self._check_admin_key()
         return GatewayStatus(
             **base, reachable=True, authorized=authorized, version=version, error=error
         )
-
-    async def _version(self) -> str | None:
-        try:
-            resp = await self.client.get("/openapi.json")
-            if resp.status_code == 200:
-                version = resp.json().get("info", {}).get("version")
-                return version if isinstance(version, str) else None
-        except (httpx.HTTPError, ValueError, AttributeError):
-            pass
-        return None
 
     async def _check_admin_key(self) -> tuple[bool, str | None]:
         try:
@@ -107,21 +104,7 @@ class GatewayRegistry:
         settings: list[GatewaySettings],
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> GatewayRegistry:
-        gateways = []
-        for item in settings:
-            try:
-                key: str | None = item.resolve_api_key()
-                key_error = None
-            except ConfigError as exc:
-                key, key_error = None, str(exc)
-            client = httpx.AsyncClient(
-                base_url=item.base_url,
-                timeout=item.timeout_s,
-                transport=transport,
-                follow_redirects=False,
-            )
-            gateways.append(Gateway(settings=item, client=client, api_key=key, key_error=key_error))
-        return cls(gateways)
+        return cls(build_entries(settings, Gateway, transport))
 
     def get(self, gateway_id: str) -> Gateway | None:
         return self._gateways.get(gateway_id)
