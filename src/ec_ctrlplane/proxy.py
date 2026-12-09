@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import httpx
 from fastapi import APIRouter, Request, Response
@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 
 from ec_ctrlplane.backends import Backend, BackendRegistry, BackendStatus
 from ec_ctrlplane.config import UpstreamSettings
+from ec_ctrlplane.errors import error_response
 from ec_ctrlplane.gateways import Gateway, GatewayRegistry, GatewayStatus
 
 # Request headers never forwarded upstream: hop-by-hop, auth (we inject our own),
@@ -70,44 +71,36 @@ class Upstream(Protocol):
     def auth_headers(self) -> dict[str, str]: ...
 
 
-def error_response(status: int, code: str, message: str, **details: Any) -> JSONResponse:
-    """Error in the same envelope electric_castle uses."""
-    return JSONResponse(
-        status_code=status,
-        content={"error": {"code": code, "message": message, "details": details}},
-    )
-
-
 def build_router() -> APIRouter:
     router = APIRouter(prefix="/ui-api")
 
     @router.get("/backends", response_model=list[BackendStatus], tags=["backends"])
     async def list_backends(request: Request) -> list[BackendStatus]:
         """Status of every configured backend."""
-        registry: BackendRegistry = request.app.state.registry
-        return await registry.statuses()
+        backends: BackendRegistry = request.app.state.backends
+        return await backends.statuses()
 
     @router.get("/backends/{backend_id}", response_model=BackendStatus, tags=["backends"])
     async def get_backend(backend_id: str, request: Request) -> Response | BackendStatus:
         """Status of one backend; `?refresh=1` bypasses the cache."""
-        backend = _lookup(request, backend_id)
+        backend = _lookup_backend(request, backend_id)
         if backend is None:
-            return _unknown(backend_id)
+            return _unknown("backend", backend_id)
         return await backend.status(refresh=request.query_params.get("refresh") == "1")
 
     @router.get("/backends/{backend_id}/readyz", tags=["backends"])
     async def readyz(backend_id: str, request: Request) -> Response:
         """The backend's readiness, passed through."""
-        backend = _lookup(request, backend_id)
+        backend = _lookup_backend(request, backend_id)
         if backend is None:
-            return _unknown(backend_id)
+            return _unknown("backend", backend_id)
         return await _forward(backend, request, "/readyz", require_key=False)
 
     async def proxy(backend_id: str, path: str, request: Request) -> Response:
         """The backend's `/api/v1/{path}`, with the backend's API key injected."""
-        backend = _lookup(request, backend_id)
+        backend = _lookup_backend(request, backend_id)
         if backend is None:
-            return _unknown(backend_id)
+            return _unknown("backend", backend_id)
         upstream_path = f"/api/v1/{path}"
         timeout_s = backend.settings.slow_timeout_s if _is_slow(request, upstream_path) else None
         return await _forward(backend, request, upstream_path, timeout_s=timeout_s)
@@ -125,7 +118,7 @@ def build_router() -> APIRouter:
         """Status of one gateway; `?refresh=1` bypasses the cache."""
         gateway = _lookup_gateway(request, gateway_id)
         if gateway is None:
-            return _unknown_gateway(gateway_id)
+            return _unknown("gateway", gateway_id)
         return await gateway.status(refresh=request.query_params.get("refresh") == "1")
 
     @router.get("/gateways/{gateway_id}/openapi.json", tags=["gateways"])
@@ -133,14 +126,14 @@ def build_router() -> APIRouter:
         """The gateway's OpenAPI document, passed through unchanged."""
         gateway = _lookup_gateway(request, gateway_id)
         if gateway is None:
-            return _unknown_gateway(gateway_id)
+            return _unknown("gateway", gateway_id)
         return await _forward(gateway, request, "/openapi.json", require_key=False)
 
     async def gateway_admin(gateway_id: str, path: str, request: Request) -> Response:
         """The gateway's `/admin/{path}`, with the gateway's admin key injected."""
         gateway = _lookup_gateway(request, gateway_id)
         if gateway is None:
-            return _unknown_gateway(gateway_id)
+            return _unknown("gateway", gateway_id)
         return await _forward(gateway, request, f"/admin/{path}")
 
     # Only the gateway admin API is exposed; its public API is served by the gateway itself.
@@ -164,25 +157,25 @@ def _is_slow(request: Request, upstream_path: str) -> bool:
     )
 
 
-def _lookup(request: Request, backend_id: str) -> Backend | None:
-    registry: BackendRegistry = request.app.state.registry
-    return registry.get(backend_id)
+def _get(request: Request, state_attr: str, upstream_id: str) -> Any:
+    registry: BackendRegistry | GatewayRegistry = getattr(request.app.state, state_attr)
+    return registry.get(upstream_id)
 
 
-def _unknown(backend_id: str) -> JSONResponse:
-    return error_response(
-        404, "backend_not_found", f"unknown backend {backend_id!r}", backend_id=backend_id
-    )
+def _lookup_backend(request: Request, backend_id: str) -> Backend | None:
+    return cast(Backend | None, _get(request, "backends", backend_id))
 
 
 def _lookup_gateway(request: Request, gateway_id: str) -> Gateway | None:
-    gateways: GatewayRegistry = request.app.state.gateways
-    return gateways.get(gateway_id)
+    return cast(Gateway | None, _get(request, "gateways", gateway_id))
 
 
-def _unknown_gateway(gateway_id: str) -> JSONResponse:
+def _unknown(kind: str, upstream_id: str) -> JSONResponse:
     return error_response(
-        404, "gateway_not_found", f"unknown gateway {gateway_id!r}", gateway_id=gateway_id
+        404,
+        f"{kind}_not_found",
+        f"unknown {kind} {upstream_id!r}",
+        **{f"{kind}_id": upstream_id},
     )
 
 
