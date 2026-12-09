@@ -5,6 +5,7 @@ Each upstream's API key is injected server-side and never reaches the browser.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
@@ -46,6 +47,11 @@ _DROP_RESPONSE_HEADERS = {
     "www-authenticate",
 }
 _METHODS = ["GET", "POST", "PATCH", "PUT", "DELETE"]
+# Backend operations that wait for slow work before answering; proxied with `slow_timeout_s`.
+_SLOW_BACKEND_CALLS = [
+    ("POST", re.compile(r"^/api/v1/runtimes(/[^/]+)?/rescan$")),
+    ("POST", re.compile(r"^/api/v1/gpus/rescan$")),
+]
 
 
 class Upstream(Protocol):
@@ -102,7 +108,9 @@ def build_router() -> APIRouter:
         backend = _lookup(request, backend_id)
         if backend is None:
             return _unknown(backend_id)
-        return await _forward(backend, request, f"/api/v1/{path}")
+        upstream_path = f"/api/v1/{path}"
+        timeout_s = backend.settings.slow_timeout_s if _is_slow(request, upstream_path) else None
+        return await _forward(backend, request, upstream_path, timeout_s=timeout_s)
 
     _add_passthrough(router, "/backends/{backend_id}/api/v1/{path:path}", proxy, "backends")
 
@@ -149,6 +157,13 @@ def _add_passthrough(
         router.add_api_route(path, endpoint, methods=[method], tags=[tag])
 
 
+def _is_slow(request: Request, upstream_path: str) -> bool:
+    return any(
+        request.method == method and pattern.match(upstream_path)
+        for method, pattern in _SLOW_BACKEND_CALLS
+    )
+
+
 def _lookup(request: Request, backend_id: str) -> Backend | None:
     registry: BackendRegistry = request.app.state.registry
     return registry.get(backend_id)
@@ -172,7 +187,12 @@ def _unknown_gateway(gateway_id: str) -> JSONResponse:
 
 
 async def _forward(
-    target: Upstream, request: Request, upstream_path: str, *, require_key: bool = True
+    target: Upstream,
+    request: Request,
+    upstream_path: str,
+    *,
+    require_key: bool = True,
+    timeout_s: float | None = None,
 ) -> Response:
     kind = target.settings.kind
     if target.key_error and require_key:
@@ -185,6 +205,8 @@ async def _forward(
         params=request.url.query,
         headers=headers,
         content=await request.body(),
+        # None keeps the client's default (`timeout_s`).
+        timeout=timeout_s if timeout_s is not None else httpx.USE_CLIENT_DEFAULT,
     )
     id_detail = {f"{kind}_id": target.id}
     try:

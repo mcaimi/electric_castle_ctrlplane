@@ -75,6 +75,16 @@ class BackendSettings(UpstreamSettings):
 
     kind: ClassVar[str] = "backend"
 
+    # Timeout for proxied calls that block until the backend finishes slow work (runtime and GPU
+    # rescans). Above the backend's own 120s cap on `vllm --version`.
+    slow_timeout_s: float = Field(default=150.0, gt=0)
+
+    @model_validator(mode="after")
+    def _slow_timeout_not_shorter(self) -> BackendSettings:
+        if self.slow_timeout_s < self.timeout_s:
+            raise ValueError("slow_timeout_s must not be shorter than timeout_s")
+        return self
+
 
 class GatewaySettings(UpstreamSettings):
     """An electric_castle AI gateway, managed through its admin API with the admin key."""
