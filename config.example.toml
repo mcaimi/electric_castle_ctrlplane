@@ -15,6 +15,8 @@ name = "Local GPU host"
 url = "http://localhost:8800"
 api_key_env = "EC_LOCAL_KEY"
 timeout_s = 10
+# Timeout for calls that wait for slow backend work (runtime and GPU rescans).
+slow_timeout_s = 150
 
 # [[backends]]
 # id = "lab"
