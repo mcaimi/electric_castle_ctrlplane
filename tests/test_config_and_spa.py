@@ -20,6 +20,7 @@ def test_load_example_config(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.server.ui_dir == Path("../electric_castle_ui/web/dist")
     assert [b.id for b in settings.backends] == ["local"]
     assert settings.backends[0].resolve_api_key() == "ec_x_y"
+    assert settings.backends[0].slow_timeout_s == 150
     assert [g.id for g in settings.gateways] == ["local-gw"]
     assert settings.gateways[0].resolve_api_key() == "gw_admin"
 
@@ -54,6 +55,8 @@ def test_missing_key() -> None:
     [
         '[[backends]]\nid="a"\nname="A"\nurl="http://a"\n[[backends]]\nid="a"\nname="B"\nurl="http://b"',
         '[[backends]]\nid="Bad Id"\nname="A"\nurl="http://a"',
+        '[[backends]]\nid="a"\nname="A"\nurl="http://a"\ntimeout_s=30\nslow_timeout_s=20',
+        '[[backends]]\nid="a"\nname="A"\nurl="http://a"\nslow_timeout_s=0',
         "not toml [",
     ],
 )
