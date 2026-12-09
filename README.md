@@ -28,7 +28,9 @@ holds one key per backend and adds it to every forwarded request.
   hop-by-hop headers are dropped, the backend's key is injected, and the query string and body
   are forwarded unchanged. Responses stream back with the original status and body;
   `Set-Cookie` and `WWW-Authenticate` are stripped and `Location` is rewritten to the proxied
-  path.
+  path. Calls that block until slow backend work finishes (`POST /runtimes/rescan`,
+  `POST /runtimes/{name}/rescan`, `POST /gpus/rescan`) use `slow_timeout_s` instead of
+  `timeout_s`, since running `vllm --version` can take up to two minutes.
 - **Status and scope discovery.** `GET /ui-api/backends` reports, per backend, whether it is
   reachable (`/readyz`), its version (`info.version` from `openapi.json`) and the scopes of the
   configured key. There is no whoami endpoint, so the key's scopes are probed with
@@ -54,7 +56,7 @@ holds one key per backend and adds it to every forwarded request.
   |---|---|---|
   | 404 | `backend_not_found` | Unknown backend id |
   | 502 | `backend_unreachable` | Connection to the backend failed |
-  | 504 | `backend_timeout` | Backend exceeded `timeout_s` |
+  | 504 | `backend_timeout` | Backend exceeded `timeout_s` (`slow_timeout_s` for rescans) |
   | 503 | `backend_misconfigured` | The backend's API key could not be resolved |
   | 503 | `ui_not_configured` / `ui_not_built` | No `ui_dir`, or no `index.html` in it |
 
@@ -107,6 +109,7 @@ name = "Local GPU host"
 url = "http://localhost:8800"
 api_key_env = "EC_LOCAL_KEY"             # or api_key_file = "...", or api_key = "..." (inline)
 timeout_s = 10
+slow_timeout_s = 150                     # runtime and GPU rescans (backends only)
 
 [[gateways]]
 id = "local-gw"                          # same fields as [[backends]]
