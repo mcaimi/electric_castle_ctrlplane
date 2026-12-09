@@ -89,6 +89,12 @@ async def test_unknown_ui_api_route_is_json_404(client: httpx.AsyncClient) -> No
     assert resp.json()["error"]["code"] == "not_found"
 
 
+async def test_healthz(client: httpx.AsyncClient) -> None:
+    resp = await client.get("/healthz")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+
+
 async def _get(settings: Settings, url: str, static_dir: Path | None = None) -> httpx.Response:
     app = create_app(settings, static_dir=static_dir)
     async with (

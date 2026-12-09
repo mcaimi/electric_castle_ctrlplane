@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
+from asgi_lifespan import LifespanManager
 
-from tests.conftest import FakeBackends
+from ec_ctrlplane.app import create_app
+from tests.conftest import FakeBackends, make_settings
 
 
 def _echo(request: httpx.Request) -> httpx.Response:
@@ -76,6 +79,62 @@ async def test_rewrites_location(client: httpx.AsyncClient, fake: FakeBackends) 
     )
     resp = await client.post("/ui-api/backends/alpha/api/v1/instances", json={})
     assert resp.headers["location"] == "/ui-api/backends/alpha/api/v1/instances/abc"
+
+
+async def test_rewrites_absolute_location(client: httpx.AsyncClient, fake: FakeBackends) -> None:
+    fake.handlers["alpha"] = lambda _: httpx.Response(
+        201, json={}, headers={"Location": "http://alpha:8800/api/v1/instances/abc"}
+    )
+    resp = await client.post("/ui-api/backends/alpha/api/v1/instances", json={})
+    assert resp.headers["location"] == "/ui-api/backends/alpha/api/v1/instances/abc"
+
+
+async def test_leaves_external_location(client: httpx.AsyncClient, fake: FakeBackends) -> None:
+    fake.handlers["alpha"] = lambda _: httpx.Response(
+        302, headers={"Location": "https://example.com/elsewhere"}
+    )
+    resp = await client.get("/ui-api/backends/alpha/api/v1/instances")
+    assert resp.headers["location"] == "https://example.com/elsewhere"
+
+
+async def test_drops_response_auth_and_cookies(
+    client: httpx.AsyncClient, fake: FakeBackends
+) -> None:
+    fake.handlers["alpha"] = lambda _: httpx.Response(
+        200,
+        json={"ok": True},
+        headers={
+            "Set-Cookie": "session=1",
+            "WWW-Authenticate": "Bearer",
+            "Content-Type": "application/json",
+        },
+    )
+    resp = await client.get("/ui-api/backends/alpha/api/v1/instances")
+    assert resp.status_code == 200
+    assert "set-cookie" not in resp.headers
+    assert "www-authenticate" not in resp.headers
+    assert resp.headers["content-type"].startswith("application/json")
+
+
+async def test_backend_misconfigured(fake: FakeBackends, static_dir: Path) -> None:
+    fake.handlers["nokey"] = lambda _: httpx.Response(200, json={"status": "ready"})
+    settings = make_settings(
+        backends=[{"id": "nokey", "name": "No key", "url": "http://nokey:8800"}]
+    )
+    app = create_app(settings, static_dir=static_dir, transport=httpx.MockTransport(fake))
+    async with (
+        LifespanManager(app) as manager,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=manager.app), base_url="http://ui"
+        ) as http,
+    ):
+        resp = await http.get("/ui-api/backends/nokey/api/v1/instances")
+        assert resp.status_code == 503
+        assert resp.json()["error"]["code"] == "backend_misconfigured"
+        # readyz does not require a key
+        ready = await http.get("/ui-api/backends/nokey/readyz")
+        assert ready.status_code == 200
+    assert not any(r.url.path.startswith("/api/v1/") for r in fake.requests)
 
 
 async def test_unknown_backend(client: httpx.AsyncClient) -> None:
